@@ -28,7 +28,7 @@ final class DerivedClaimRuleRegistry
                 key: 'child_surname',
                 defaultEnabled: true,
                 defaultAutoApprove: false,
-                implemented: false, // Generation is delivered by #237.
+                implemented: true,
             ),
         ];
     }

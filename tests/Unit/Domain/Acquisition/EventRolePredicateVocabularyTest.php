@@ -17,6 +17,8 @@ final class EventRolePredicateVocabularyTest extends TestCase
         $roles = [
             [PredicateKey::EventChild, 'event.child'],
             [PredicateKey::EventParent, 'event.parent'],
+            [PredicateKey::EventFather, 'event.father'],
+            [PredicateKey::EventMother, 'event.mother'],
             [PredicateKey::EventSpouse, 'event.spouse'],
             [PredicateKey::EventWitness, 'event.witness'],
             [PredicateKey::EventDeclarant, 'event.declarant'],

@@ -228,6 +228,7 @@ final readonly class SupportedFieldPickerPresentation
             PredicateKey::PersonTitle,
             PredicateKey::PersonAcademicDegree => 'person_status',
 
+            PredicateKey::EventType,
             PredicateKey::EventDate,
             PredicateKey::EventPlace,
             PredicateKey::EventOriginPlace,
@@ -237,6 +238,8 @@ final readonly class SupportedFieldPickerPresentation
             PredicateKey::EventParticipant,
             PredicateKey::EventChild,
             PredicateKey::EventParent,
+            PredicateKey::EventFather,
+            PredicateKey::EventMother,
             PredicateKey::EventSpouse,
             PredicateKey::EventWitness,
             PredicateKey::EventDeclarant,
