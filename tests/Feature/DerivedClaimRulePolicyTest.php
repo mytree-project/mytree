@@ -7,17 +7,21 @@ namespace Tests\Feature;
 use App\Application\Acquisition\ApproveDerivedClaimProposal;
 use App\Application\Acquisition\CaptureEvidenceStateForSource;
 use App\Application\Acquisition\ClaimRepository;
+use App\Application\Acquisition\ClaimRevisionRepository;
 use App\Application\Acquisition\CreateClaim;
 use App\Application\Acquisition\CreateMention;
 use App\Application\Acquisition\CreateSource;
 use App\Application\Acquisition\DerivedClaimProposalRepository;
 use App\Application\Acquisition\GetEvidenceState;
+use App\Application\Acquisition\MentionRevisionRepository;
 use App\Application\Acquisition\RejectDerivedClaimProposal;
 use App\Application\Acquisition\UpdateClaim;
+use App\Application\Acquisition\UpsertDerivedClaim;
 use App\Application\Settings\Acquisition\DerivedClaimRulePolicies;
 use App\Application\Settings\Acquisition\DerivedClaimRuleRegistry;
 use App\Domain\Acquisition\AgeClaimValue;
 use App\Domain\Acquisition\Claim;
+use App\Domain\Acquisition\ClaimDerivation;
 use App\Domain\Acquisition\ClaimOriginKind;
 use App\Domain\Acquisition\DateClaimValue;
 use App\Domain\Acquisition\DerivedClaimReviewStatus;
@@ -233,7 +237,85 @@ final class DerivedClaimRulePolicyTest extends TestCase
         self::assertCount(4, app(GetEvidenceState::class)->get($historical->id)->claimRevisions);
     }
 
-    /** @return array{Source, Mention, Claim} */
+    public function test_manual_mode_preserves_legacy_age_revision_until_its_direct_lineage_changes(): void
+    {
+        [$source, $person, $age, $event, $date, $role] = $this->fixture();
+        $claims = app(ClaimRevisionRepository::class);
+        $mentions = app(MentionRevisionRepository::class);
+        $ageRevision = $claims->latestForClaim($source->id, $age->id);
+        $dateRevision = $claims->latestForClaim($source->id, $date->id);
+        $roleRevision = $claims->latestForClaim($source->id, $role->id);
+        $personRevision = $mentions->latestForMention($source->id, $person->id);
+        $eventRevision = $mentions->latestForMention($source->id, $event->id);
+        self::assertNotNull($ageRevision);
+        self::assertNotNull($dateRevision);
+        self::assertNotNull($roleRevision);
+        self::assertNotNull($personRevision);
+        self::assertNotNull($eventRevision);
+
+        // #235 wrote an accepted Claim directly, before review proposals existed.
+        $legacy = app(UpsertDerivedClaim::class)->handle(
+            sourceId: $source->id,
+            subjectMentionId: $person->id,
+            predicate: PredicateVocabulary::get(PredicateKey::PersonBirthDate),
+            derivation: new ClaimDerivation(
+                ruleId: 'person.birth_date.from_age_at_event',
+                ruleVersion: '1',
+                implementationSignature: 'proleptic-gregorian-completed-years-v1',
+                outputKey: 'birth:'.$person->id->value.':age:'.$age->id->value,
+                inputClaimRevisionIds: [$ageRevision->id, $dateRevision->id, $roleRevision->id],
+                inputMentionRevisionIds: [$personRevision->id, $eventRevision->id],
+                assumptions: [
+                    'age_expression_kind' => 'exact',
+                    'age_unit_semantics' => 'completed_years',
+                    'birth_value_semantics' => 'conditional_single_birth_instant',
+                    'calendar' => 'proleptic_gregorian',
+                    'direct_birth_discrepancy_revision_ids' => [],
+                    'event_date_expression_kind' => 'exact',
+                    'event_date_precision' => 'day',
+                    'hard_identity_exclusion_allowed' => false,
+                    'soft_evidence' => true,
+                ],
+            ),
+            value: DateClaimValue::range(
+                'Conditional birth interval from age "40 years" at event "10 May 1863"',
+                HistoricalDate::day(1822, 5, 11),
+                HistoricalDate::day(1823, 5, 10),
+            ),
+        );
+        $legacyRevision = $claims->latestForClaim($source->id, $legacy->id);
+        self::assertNotNull($legacyRevision);
+        $this->assertDatabaseCount('derived_claim_proposals', 0);
+
+        app(DerivedClaimRulePolicies::class)->update(DerivedClaimRuleRegistry::AGE_AT_EVENT, true, false, 'admin');
+        $capture = app(CaptureEvidenceStateForSource::class);
+        $unchanged = $capture->capture($source->id);
+        self::assertContainsEquals($legacyRevision->id, $unchanged->snapshot->claimRevisionIds);
+        $this->assertDatabaseCount('derived_claim_proposals', 0);
+
+        // The birth interval stays the same, but its exact Direct input changes.
+        app(UpdateClaim::class)->handle(
+            sourceId: $source->id,
+            claimId: $age->id,
+            subjectMentionId: $person->id,
+            predicate: PredicateVocabulary::get(PredicateKey::PersonAge),
+            value: AgeClaimValue::exact('40 years', 40),
+            rawText: 'forty full years as stated by the informant',
+        );
+        $current = $capture->capture($source->id);
+        self::assertCount(3, $current->snapshot->claimRevisionIds);
+        self::assertSame([], $this->derived($source));
+        $pending = app(DerivedClaimProposalRepository::class)->forSource($source->id);
+        self::assertCount(1, $pending);
+        self::assertSame(DerivedClaimReviewStatus::Pending, $pending[0]->status);
+        self::assertSame($legacy->value?->data(), $pending[0]->value?->data());
+        $newAgeRevision = $claims->latestForClaim($source->id, $age->id);
+        self::assertNotNull($newAgeRevision);
+        self::assertContainsEquals($newAgeRevision->id, $pending[0]->derivation->inputClaimRevisionIds);
+        self::assertCount(4, app(GetEvidenceState::class)->get($unchanged->id)->claimRevisions);
+    }
+
+    /** @return array{Source, Mention, Claim, Mention, Claim, Claim} */
     private function fixture(): array
     {
         $source = app(CreateSource::class)->handle(SourceType::generic());
@@ -245,20 +327,20 @@ final class DerivedClaimRulePolicyTest extends TestCase
             predicate: PredicateVocabulary::get(PredicateKey::PersonAge),
             value: AgeClaimValue::exact('40 years', 40),
         );
-        app(CreateClaim::class)->handle(
+        $date = app(CreateClaim::class)->handle(
             sourceId: $source->id,
             subjectMentionId: $event->id,
             predicate: PredicateVocabulary::get(PredicateKey::EventDate),
             value: DateClaimValue::exact('10 May 1863', HistoricalDate::day(1863, 5, 10)),
         );
-        app(CreateClaim::class)->handle(
+        $role = app(CreateClaim::class)->handle(
             sourceId: $source->id,
             subjectMentionId: $event->id,
             predicate: PredicateVocabulary::get(PredicateKey::EventParticipant),
             objectMentionId: $person->id,
         );
 
-        return [$source, $person, $age];
+        return [$source, $person, $age, $event, $date, $role];
     }
 
     /** @return list<Claim> */

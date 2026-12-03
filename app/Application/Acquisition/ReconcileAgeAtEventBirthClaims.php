@@ -4,16 +4,20 @@ declare(strict_types=1);
 
 namespace App\Application\Acquisition;
 
+use App\Application\Settings\Acquisition\DerivedClaimRulePolicies;
 use App\Domain\Acquisition\AgeAtEventBirthInterval;
 use App\Domain\Acquisition\AgeClaimValue;
 use App\Domain\Acquisition\Claim;
 use App\Domain\Acquisition\ClaimDerivation;
 use App\Domain\Acquisition\ClaimOriginKind;
+use App\Domain\Acquisition\ClaimQualifiers;
 use App\Domain\Acquisition\ClaimRevision;
+use App\Domain\Acquisition\ClaimValueSerializer;
 use App\Domain\Acquisition\DateClaimDayBounds;
 use App\Domain\Acquisition\DateClaimValue;
 use App\Domain\Acquisition\DerivedClaimReviewStatus;
 use App\Domain\Acquisition\MentionId;
+use App\Domain\Acquisition\Predicate;
 use App\Domain\Acquisition\PredicateKey;
 use App\Domain\Acquisition\PredicateVocabulary;
 use App\Domain\Acquisition\SourceId;
@@ -51,6 +55,7 @@ final readonly class ReconcileAgeAtEventBirthClaims
         private AgeAtEventBirthInterval $calculator,
         private GenerateDerivedClaim $generateDerivedClaim,
         private DerivedClaimProposalRepository $proposals,
+        private DerivedClaimRulePolicies $policies,
         private AcquisitionTransaction $transaction,
     ) {}
 
@@ -221,10 +226,24 @@ final readonly class ReconcileAgeAtEventBirthClaims
                         ],
                     );
 
+                    $subject = new MentionId($personId);
+                    $predicate = PredicateVocabulary::get(PredicateKey::PersonBirthDate);
+                    if ($this->keepsLegacyAcceptance(
+                        $materialized[$outputKey] ?? null,
+                        $subject,
+                        $predicate,
+                        $birthWindow,
+                        $derivation,
+                    )) {
+                        $keep[$outputKey] = true;
+
+                        continue;
+                    }
+
                     $proposal = $this->generateDerivedClaim->handle(
                         sourceId: $sourceId,
-                        subjectMentionId: new MentionId($personId),
-                        predicate: PredicateVocabulary::get(PredicateKey::PersonBirthDate),
+                        subjectMentionId: $subject,
+                        predicate: $predicate,
                         value: $birthWindow,
                         derivation: $derivation,
                     );
@@ -270,5 +289,32 @@ final readonly class ReconcileAgeAtEventBirthClaims
                 }
             }
         });
+    }
+
+    private function keepsLegacyAcceptance(
+        ?Claim $claim,
+        MentionId $subject,
+        Predicate $predicate,
+        DateClaimValue $value,
+        ClaimDerivation $derivation,
+    ): bool {
+        if ($claim === null
+            || $claim->subjectMentionId->value !== $subject->value
+            || $claim->predicate->key !== $predicate->key
+            || $claim->predicate->schemaVersion !== $predicate->schemaVersion
+            || $claim->qualifiers->serialize() !== ClaimQualifiers::empty()->serialize()
+            || ! $claim->value instanceof DateClaimValue
+            || ClaimValueSerializer::serialize($claim->value) !== ClaimValueSerializer::serialize($value)
+            || $claim->derivation?->serialize() !== $derivation->serialize()) {
+            return false;
+        }
+
+        // #235 wrote accepted intervals without review records. An unchanged
+        // result is not a new candidate just because approval is now manual.
+        $policy = $this->policies->current(self::RULE_ID);
+
+        return $policy->enabled
+            && ! $policy->autoApprove
+            && $this->proposals->forOutput($claim->sourceId, self::RULE_ID, $derivation->outputKey) === [];
     }
 }
