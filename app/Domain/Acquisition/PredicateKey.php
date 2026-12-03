@@ -35,11 +35,14 @@ enum PredicateKey: string
     case PersonTitle = 'person.title';
     case PersonAcademicDegree = 'person.academic_degree';
 
+    case EventType = 'event.type';
     case EventDate = 'event.date';
     case EventPlace = 'event.place';
     case EventParticipant = 'event.participant';
     case EventChild = 'event.child';
     case EventParent = 'event.parent';
+    case EventFather = 'event.father';
+    case EventMother = 'event.mother';
     case EventSpouse = 'event.spouse';
     case EventWitness = 'event.witness';
     case EventDeclarant = 'event.declarant';

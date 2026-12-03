@@ -16,7 +16,7 @@ use App\Domain\Acquisition\SourceId;
 
 /**
  * Shared entry point for registered deterministic rules. Both strict date
- * calculations (#235) and future contextual surname rules (#237) use the
+ * calculations (#235) and contextual surname rules (#237) use the
  * same policy gates, rejection fingerprint, and decision history.
  *
  * An outer Source capture is responsible for publishing EvidenceState.

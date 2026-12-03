@@ -23,6 +23,7 @@ final readonly class DerivedClaimProposalVerifier
         private ClaimReferenceValidator $references,
         private ClaimRepository $claims,
         private MentionRevisionRepository $mentionRevisions,
+        private ChildSurnameCandidateGenerator $childSurnames,
     ) {}
 
     public function isCurrent(DerivedClaimProposal $proposal): bool
@@ -54,6 +55,12 @@ final readonly class DerivedClaimProposalVerifier
             if ($latest?->id->value !== $inputId->value) {
                 return false;
             }
+        }
+
+        // New sibling/parent/child surname or event-type assertions can make a
+        // candidate inapplicable without changing any of its original roots.
+        if (ChildSurnameCandidateGenerator::manages($proposal->derivation)) {
+            return $this->childSurnames->matches($proposal);
         }
 
         return true;

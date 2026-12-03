@@ -22,6 +22,7 @@ final readonly class CaptureEvidenceStateForSource
         private ClaimRepository $claims,
         private ClaimRevisionRepository $claimRevisions,
         private ReconcileAgeAtEventBirthClaims $ageAtEventBirth,
+        private ReconcileChildSurnameClaims $childSurnames,
         private ReconcileReviewedDerivedClaims $reviewedDerivedClaims,
         private EvidenceStateRepository $evidenceStates,
         private SourceIdentifierGenerator $identifiers,
@@ -49,7 +50,11 @@ final readonly class CaptureEvidenceStateForSource
         $sourceRevision = $this->sourceRevisions->latestForSource($sourceId)
             ?? throw EvidenceStateCaptureIncomplete::missingSourceRevision($sourceId);
 
-        // First detach stale human-reviewed results; pending/rejected rows are
+        // Recompute contextual surname candidates before generic review cleanup,
+        // so an automatic replacement can retain its logical Claim identity.
+        $this->childSurnames->reconcile($sourceId);
+
+        // Detach stale human-reviewed results; pending/rejected rows are
         // never accepted Claims, and historical decisions remain intact.
         $this->reviewedDerivedClaims->reconcile($sourceId);
 

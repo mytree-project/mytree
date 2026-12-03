@@ -42,6 +42,8 @@ final readonly class ReconcileAgeAtEventBirthClaims
         PredicateKey::EventParticipant,
         PredicateKey::EventChild,
         PredicateKey::EventParent,
+        PredicateKey::EventFather,
+        PredicateKey::EventMother,
         PredicateKey::EventSpouse,
         PredicateKey::EventWitness,
         PredicateKey::EventDeclarant,
